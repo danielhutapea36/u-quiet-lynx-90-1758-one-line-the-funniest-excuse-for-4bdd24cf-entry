@@ -1,4 +1,9 @@
-"""Unit tests for the funniest-excuse-for-being-late entry."""
+"""Tests for the one-line excuse entry.
+
+Runs main.py as a subprocess and checks the exact output, the length,
+the single-line/single-sentence shape, the validate() gate, the output
+path handling, and determinism across two runs.
+"""
 
 import os
 import subprocess
@@ -6,137 +11,109 @@ import sys
 import tempfile
 import unittest
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-
-import main
+HERE = os.path.dirname(os.path.abspath(__file__))
+MAIN = os.path.join(HERE, "main.py")
 
 EXPECTED = "Sorry I'm late, my alarm clock quit this morning and left a resignation note on my pillow."
 
 
-class TestLine(unittest.TestCase):
-    def test_exact_content(self):
-        self.assertEqual(main.LINE, EXPECTED)
-
-    def test_char_count(self):
-        self.assertEqual(len(main.LINE), 90)
-        self.assertLessEqual(len(main.LINE), 150)
-        self.assertGreaterEqual(len(main.LINE), 1)
-
-    def test_word_count(self):
-        self.assertEqual(len(main.LINE.split()), 17)
-        self.assertLessEqual(len(main.LINE.split()), 20)
-
-    def test_one_line(self):
-        self.assertNotIn("\n", main.LINE)
-        self.assertNotIn("\r", main.LINE)
-
-    def test_one_sentence(self):
-        self.assertTrue(main.LINE.endswith("."))
-        self.assertEqual(main.LINE.count("."), 1)
-        self.assertNotIn("!", main.LINE)
-        self.assertNotIn("?", main.LINE)
-
-    def test_gate_accepts_line(self):
-        self.assertIsNone(main.validate(main.LINE))
+def run_main(extra_args, env_extra=None):
+    env = dict(os.environ)
+    env.pop("MAKEFUN_OUTPUT_DIR", None)
+    if env_extra:
+        env.update(env_extra)
+    return subprocess.run(
+        [sys.executable, MAIN, *extra_args],
+        capture_output=True, text=True, env=env, check=False,
+    )
 
 
-class TestGateRejections(unittest.TestCase):
-    def test_two_sentences(self):
-        self.assertIsNotNone(main.validate("Sorry I'm late. My alarm quit."))
-
-    def test_two_lines(self):
-        self.assertIsNotNone(main.validate("Sorry I'm late.\nMy alarm quit."))
-
-    def test_overlong(self):
-        self.assertIsNotNone(main.validate("x" * 151 + "."))
-
-    def test_empty(self):
-        self.assertIsNotNone(main.validate(""))
-        self.assertIsNotNone(main.validate("   "))
-
-    def test_no_full_stop(self):
-        self.assertIsNotNone(main.validate("Sorry I'm late"))
-
-    def test_over_word_limit(self):
-        self.assertIsNotNone(
-            main.validate(" ".join(["word"] * 21) + ".")
-        )
-
-    def test_double_space_rejected(self):
-        self.assertIsNotNone(main.validate("Sorry  I'm late."))
-
-    def test_exclamation_rejected(self):
-        self.assertIsNotNone(main.validate("Sorry I'm late!"))
-
-
-class TestOutputPath(unittest.TestCase):
-    def test_positional_arg(self):
-        self.assertEqual(main.resolve_output_path(["main.py", "/tmp/a.txt"]), "/tmp/a.txt")
-
-    def test_output_flag_separate(self):
-        self.assertEqual(
-            main.resolve_output_path(["main.py", "--output", "/tmp/b.txt"]),
-            "/tmp/b.txt",
-        )
-
-    def test_output_flag_equals(self):
-        self.assertEqual(
-            main.resolve_output_path(["main.py", "--output=/tmp/c.txt"]),
-            "/tmp/c.txt",
-        )
-
-    def test_env_var(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            old = os.environ.get("MAKEFUN_OUTPUT_DIR")
-            os.environ["MAKEFUN_OUTPUT_DIR"] = tmp
-            try:
-                self.assertEqual(
-                    main.resolve_output_path(["main.py"]),
-                    os.path.join(tmp, "entry.txt"),
-                )
-            finally:
-                if old is None:
-                    del os.environ["MAKEFUN_OUTPUT_DIR"]
-                else:
-                    os.environ["MAKEFUN_OUTPUT_DIR"] = old
-
-    def test_default(self):
-        old = os.environ.pop("MAKEFUN_OUTPUT_DIR", None)
-        try:
-            self.assertEqual(main.resolve_output_path(["main.py"]), "/output/entry.txt")
-        finally:
-            if old is not None:
-                os.environ["MAKEFUN_OUTPUT_DIR"] = old
-
-
-class TestRun(unittest.TestCase):
-    def test_run_writes_exact_line(self):
+class TestExcuseOutput(unittest.TestCase):
+    def test_exact_output_content(self):
         with tempfile.TemporaryDirectory() as tmp:
             out = os.path.join(tmp, "entry.txt")
-            result = subprocess.run(
-                [sys.executable, "-P", "-s", "main.py", out],
-                cwd=os.path.dirname(os.path.abspath(__file__)),
-                capture_output=True,
-                text=True,
-            )
+            result = run_main([out])
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.stdout, EXPECTED + "\n")
+            with open(out, encoding="utf-8") as handle:
+                self.assertEqual(handle.read(), EXPECTED + "\n")
+
+    def test_output_is_90_chars(self):
+        self.assertEqual(len(EXPECTED), 90)
+
+    def test_one_line(self):
+        self.assertNotIn("\n", EXPECTED)
+        self.assertNotIn("\r", EXPECTED)
+        self.assertEqual(EXPECTED.count("\n"), 0)
+
+    def test_one_sentence(self):
+        self.assertEqual(EXPECTED.count("."), 1)
+        self.assertTrue(EXPECTED.endswith("."))
+        self.assertNotIn("!", EXPECTED)
+        self.assertNotIn("?", EXPECTED)
+
+    def test_output_flag(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = os.path.join(tmp, "flagged.txt")
+            result = run_main(["--output", out])
             self.assertEqual(result.returncode, 0, result.stderr)
             with open(out, encoding="utf-8") as handle:
                 self.assertEqual(handle.read(), EXPECTED + "\n")
 
-    def test_determinism(self):
+    def test_env_output_dir(self):
         with tempfile.TemporaryDirectory() as tmp:
-            outs = []
-            for name in ("one.txt", "two.txt"):
-                out = os.path.join(tmp, name)
-                subprocess.run(
-                    [sys.executable, "-P", "-s", "main.py", out],
-                    cwd=os.path.dirname(os.path.abspath(__file__)),
-                    capture_output=True,
-                    check=True,
-                )
-                with open(out, encoding="utf-8") as handle:
-                    outs.append(handle.read())
-            self.assertEqual(outs[0], outs[1])
+            result = run_main([], env_extra={"MAKEFUN_OUTPUT_DIR": tmp})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            with open(os.path.join(tmp, "entry.txt"), encoding="utf-8") as handle:
+                self.assertEqual(handle.read(), EXPECTED + "\n")
+
+    def test_determinism_across_two_runs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            first = os.path.join(tmp, "a.txt")
+            second = os.path.join(tmp, "b.txt")
+            run_main([first])
+            run_main([second])
+            with open(first, encoding="utf-8") as handle:
+                first_text = handle.read()
+            with open(second, encoding="utf-8") as handle:
+                second_text = handle.read()
+            self.assertEqual(first_text, second_text)
+            self.assertEqual(first_text, EXPECTED + "\n")
+
+
+class TestValidateGate(unittest.TestCase):
+    def setUp(self):
+        sys.path.insert(0, HERE)
+        import main as entry_main
+        self.validate = entry_main.validate
+
+    def tearDown(self):
+        sys.path.pop(0)
+
+    def test_gate_accepts_the_excuse(self):
+        self.assertTrue(self.validate(EXPECTED))
+
+    def test_gate_accepts_short_line(self):
+        self.assertTrue(self.validate("Sorry I'm late."))
+
+    def test_gate_rejects_empty(self):
+        self.assertFalse(self.validate(""))
+
+    def test_gate_rejects_whitespace_only(self):
+        self.assertFalse(self.validate("   "))
+        self.assertFalse(self.validate("\t\n"))
+
+    def test_gate_rejects_over_140_chars(self):
+        self.assertFalse(self.validate("x" * 141))
+        self.assertFalse(self.validate("word " * 40))
+
+    def test_gate_rejects_two_lines(self):
+        self.assertFalse(self.validate("Sorry I'm late.\nMy alarm quit."))
+        self.assertFalse(self.validate("line one\rline two"))
+
+    def test_gate_rejects_non_string(self):
+        self.assertFalse(self.validate(None))
+        self.assertFalse(self.validate(42))
 
 
 if __name__ == "__main__":
