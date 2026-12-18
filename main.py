@@ -16,7 +16,11 @@ MAX_WORDS = 20
 
 
 def validate(text):
-    """Check the excuse against the competition gate. Returns an error string or None."""
+    """Check the excuse against the competition gate. Returns an error string or None.
+
+    Used twice: once on LINE before writing, once on the file contents after
+    writing, so a disk or encoding slip cannot silently change the entry.
+    """
     if not text or not text.strip():
         return "empty or whitespace-only"
     if text != text.strip():
